@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Virtual environments
+venv/
+.venv/
+
+# PyCharm
+.idea/
+
+# Foldseek
+/foldseek
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Models
+*.pt
+*.pth
+*.ckpt
+
+# Embeddings
+*.npy
+*.npz
+
+# Generated data
+results/
+logs/
+bin/
+
+
+# Data
+data/
+
+# Linux
+.DS_Store

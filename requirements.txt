@@ -1,0 +1,5 @@
+scipy
+pandas
+mdanalysis
+biopython
+scikit-learn
