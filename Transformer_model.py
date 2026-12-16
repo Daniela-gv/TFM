@@ -1,6 +1,15 @@
-import math
+import copy
+import numpy as np
 import torch
-import torch.nn as nn
+import torch.nn.functional as F
+
+from scipy.stats import spearmanr
+from sklearn.metrics import (
+    mean_squared_error,
+    accuracy_score,
+    f1_score
+)
+
 
 class PositionalEncoding(nn.Module):
 
@@ -108,3 +117,247 @@ class RMSFTransformer(nn.Module):
         cls = self.cls_head(x)
 
         return reg, cls
+
+
+def evaluate_transformer(model, loader, device):
+
+    model.eval()
+
+    all_reg_true = []
+    all_reg_pred = []
+
+    all_cls_true = []
+    all_cls_pred = []
+
+    with torch.no_grad():
+
+        for X, mask, y_reg, y_cls in loader:
+
+            X = X.to(device)
+            mask = mask.to(device)
+            y_reg = y_reg.to(device)
+            y_cls = y_cls.to(device)
+
+            # Forward pass
+            pred_reg, pred_cls = model(X, mask)
+
+            # Remove padding positions
+            pred_reg = pred_reg[mask]
+            true_reg = y_reg[mask]
+
+            pred_cls = pred_cls[mask]
+            true_cls = y_cls[mask]
+
+            # Classification predictions
+            pred_labels = torch.argmax(pred_cls, dim=-1)
+
+            # Store regression results
+            all_reg_true.append(true_reg.cpu().numpy())
+            all_reg_pred.append(pred_reg.cpu().numpy())
+
+            # Store classification results
+            all_cls_true.append(true_cls.cpu().numpy())
+            all_cls_pred.append(pred_labels.cpu().numpy())
+
+    # Concatenate all residues
+    all_reg_true = np.concatenate(all_reg_true)
+    all_reg_pred = np.concatenate(all_reg_pred)
+
+    all_cls_true = np.concatenate(all_cls_true)
+    all_cls_pred = np.concatenate(all_cls_pred)
+
+    # Regression metrics
+    mse = mean_squared_error(
+        all_reg_true,
+        all_reg_pred
+    )
+
+    spearman = spearmanr(
+        all_reg_true,
+        all_reg_pred
+    ).statistic
+
+    # Classification metrics
+    accuracy = accuracy_score(
+        all_cls_true,
+        all_cls_pred
+    )
+
+    f1 = f1_score(
+        all_cls_true,
+        all_cls_pred,
+        average="macro",
+        zero_division=0
+    )
+
+    return {
+        "mse": mse,
+        "spearman": spearman,
+        "accuracy": accuracy,
+        "f1": f1
+    }
+
+
+def train_transformer(
+    model,
+    train_loader,
+    val_loader,
+    device,
+    epochs=100,
+    lr=1e-4,
+    weight_decay=1e-4,
+    cls_weight=1.0,
+    patience=15
+):
+
+    model = model.to(device)
+
+    optimizer = torch.optim.AdamW(
+        model.parameters(),
+        lr=lr,
+        weight_decay=weight_decay
+    )
+
+    history = {
+        "train_loss": [],
+        "train_loss_reg": [],
+        "train_loss_cls": [],
+        "val_mse": [],
+        "val_spearman": [],
+        "val_accuracy": [],
+        "val_f1": []
+    }
+
+    best_spearman = -np.inf
+    best_epoch = 0
+    best_state = None
+
+    patience_counter = 0
+
+    for epoch in range(epochs):
+
+        model.train()
+
+        total_loss = 0.0
+        total_loss_reg = 0.0
+        total_loss_cls = 0.0
+
+        total_residues = 0
+
+        for X, mask, y_reg, y_cls in train_loader:
+
+            X = X.to(device)
+            mask = mask.to(device)
+            y_reg = y_reg.to(device)
+            y_cls = y_cls.to(device)
+
+            optimizer.zero_grad()
+
+            # Forward pass
+            pred_reg, pred_cls = model(X, mask)
+
+            # Remove padding positions
+            pred_reg_valid = pred_reg[mask]
+            y_reg_valid = y_reg[mask]
+
+            pred_cls_valid = pred_cls[mask]
+            y_cls_valid = y_cls[mask]
+
+            # Multitask losses
+            loss_reg = F.mse_loss(
+                pred_reg_valid,
+                y_reg_valid
+            )
+
+            loss_cls = F.cross_entropy(
+                pred_cls_valid,
+                y_cls_valid
+            )
+
+            loss = loss_reg + cls_weight * loss_cls
+
+            # Backpropagation
+            loss.backward()
+
+            optimizer.step()
+
+            # Accumulate losses weighted by valid residues
+            n_residues = mask.sum().item()
+
+            total_loss += loss.item() * n_residues
+            total_loss_reg += loss_reg.item() * n_residues
+            total_loss_cls += loss_cls.item() * n_residues
+
+            total_residues += n_residues
+
+        # Mean training losses
+        train_loss = total_loss / total_residues
+        train_loss_reg = total_loss_reg / total_residues
+        train_loss_cls = total_loss_cls / total_residues
+
+        # Validation
+        val_metrics = evaluate_transformer(
+            model,
+            val_loader,
+            device
+        )
+
+        # Store history
+        history["train_loss"].append(train_loss)
+        history["train_loss_reg"].append(train_loss_reg)
+        history["train_loss_cls"].append(train_loss_cls)
+
+        history["val_mse"].append(val_metrics["mse"])
+        history["val_spearman"].append(val_metrics["spearman"])
+        history["val_accuracy"].append(val_metrics["accuracy"])
+        history["val_f1"].append(val_metrics["f1"])
+
+        # Early stopping based on validation Spearman
+        current_spearman = val_metrics["spearman"]
+
+        if np.isfinite(current_spearman) and current_spearman > best_spearman:
+
+            best_spearman = current_spearman
+            best_epoch = epoch + 1
+
+            best_state = copy.deepcopy(
+                model.state_dict()
+            )
+
+            patience_counter = 0
+
+        else:
+            patience_counter += 1
+
+        # Print epoch results
+        print(
+            f"Epoch {epoch + 1:03d}/{epochs} | "
+            f"Train Loss: {train_loss:.4f} | "
+            f"Val MSE: {val_metrics['mse']:.4f} | "
+            f"Val Spearman: {current_spearman:.4f} | "
+            f"Val F1: {val_metrics['f1']:.4f}"
+        )
+
+        # Stop if validation performance does not improve
+        if patience_counter >= patience:
+
+            print(
+                f"\nEarly stopping at epoch {epoch + 1}"
+            )
+
+            break
+
+    # Restore best model
+    if best_state is None:
+        raise RuntimeError(
+            "No valid validation Spearman was obtained."
+        )
+
+    model.load_state_dict(best_state)
+
+    print(
+        f"\nBest epoch: {best_epoch} | "
+        f"Best validation Spearman: {best_spearman:.4f}"
+    )
+
+    return model, history, best_epoch, best_spearman
