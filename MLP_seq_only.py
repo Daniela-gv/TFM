@@ -10,8 +10,8 @@ output_dir = Path.cwd()
 model_seq, history_seq, metrics_seq = run_mlp(
     embedding_type="seq",
     output_dir=output_dir,
-    epochs=50,
-    patience=5
+    epochs=500,
+    patience=50
 )
 # Results plots
 
@@ -20,7 +20,7 @@ best_epoch = np.argmax(history_seq["val_spearman"]) + 1
 checkpoint = torch.load(
     "final_model_seq.pt",
     map_location="cpu",
-    weights_only=True
+    weights_only=False
 )
 
 cls_weight = checkpoint["best_params"]["cls_weight"]

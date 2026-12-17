@@ -11,7 +11,7 @@ final_id = mdRepo[mdRepo['pdb_id'].isin(rcsb['pdb_id'])]
 print(f'Entries for membrane proteins: {len(final_id)}')
 
 missing = mdRepo[~mdRepo['pdb_id'].isin(rcsb['pdb_id'])]
-print(f'# Numeber of proteins discarded because they were '
+print(f'# Number of proteins discarded because they were '
       f'not present in the RCSB-generated file: {missing.shape[0]}')
 # 4AQR, 5GV0, 3TZA, 4DLD, 4Z7N, 4Z7O, 3S2V, 3FAT, 2P2A, 2F35, 2F34, 1VSO, 1SYI
 

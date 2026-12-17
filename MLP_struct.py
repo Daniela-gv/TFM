@@ -10,8 +10,8 @@ output_dir = Path.cwd()
 model_struct, history_struct, metrics_struct = run_mlp(
     embedding_type="struct",
     output_dir=output_dir,
-    epochs=50,
-    patience=5
+    epochs=5000,
+    patience=100
 )
 
 # Results plots
@@ -19,9 +19,9 @@ model_struct, history_struct, metrics_struct = run_mlp(
 best_epoch = np.argmax(history_struct["val_spearman"]) + 1
 
 checkpoint = torch.load(
-    "final_model_seq.pt",
+    "final_model_struct.pt",
     map_location="cpu",
-    weights_only=True
+    weights_only=False
 )
 
 cls_weight = checkpoint["best_params"]["cls_weight"]

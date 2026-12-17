@@ -1,47 +1,92 @@
-from utils import create_transformer_loaders
+from utils import create_transformer_loaders, plot_history
 from Transformer_model import *
+import torch
 from pathlib import Path
+import joblib
+import pandas as pd
 
+device = torch.device(
+    "cuda" if torch.cuda.is_available() else "cpu"
+)
+
+# Load Optuna study
+study_transformer_struct = joblib.load(
+    "study_transformer_struct.pkl"
+)
+
+best_params = study_transformer_struct.best_params
+
+# Directories
 metadata_dir = Path.cwd().parent / "new_database"
-embeddings_dir = Path.cwd()
-device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+embeddings_dir = Path.cwd() / "t_struct_embeddings"
 
-# Load Transformer darta
-train_loader, val_loader, test_loader = create_transformer_loaders(
+# Create loaders
+train_loader, val_loader, test_loader, test_protein_ids = create_transformer_loaders(
     model_options="saprot_struct",
     metadata_dir=metadata_dir,
     embeddings_dir=embeddings_dir,
-    batch=4,
-    split_file=embeddings_dir / "transformer_split_ids.json"
+    batch=best_params["batch_size"]
 )
 
-# Check input dimensions
+# Initialise optimised Transformer
+input_dim = train_loader.dataset.X[0].shape[1]
 
-print("Train proteins:", len(train_loader.dataset))
-print("Validation proteins:", len(val_loader.dataset))
-print("Test proteins:", len(test_loader.dataset))
+model_cnn = RMSFTransformer(
+    input_dim=input_dim,
+    d_model=best_params["d_model"],
+    nhead=best_params["nhead"],
+    num_layers=best_params["num_layers"],
+    dim_feedforward=best_params["dim_feedforward"],
+    dropout=best_params["dropout"],
+    num_classes=3
+)
 
-X, mask, y_reg, y_cls = next(iter(train_loader))
+model_cnn, history_cnn, best_epoch_cnn, best_spearman_cnn = train_transformer(
+    model=model_cnn,
+    train_loader=train_loader,
+    val_loader=val_loader,
+    device=device,
+    epochs=200,
+    lr=best_params["lr"],
+    weight_decay=best_params["weight_decay"],
+    cls_weight=best_params["cls_weight"],
+    patience=50,
+    verbose=True
+)
 
-print("Input:", X.shape)
-print("Mask:", mask.shape)
-print("Regression targets:", y_reg.shape)
-print("Classification targets:", y_cls.shape)
+
+# Save best model
+torch.save(
+    model_cnn.state_dict(),
+    "final_transformer_struct.pt"
+)
+
+# Independent test evaluation
+test_metrics_cnn = evaluate_transformer(
+    model_cnn,
+    test_loader,
+    device
+)
+
+print("\nCNN + TRANSFORMER TEST METRICS")
+
+for metric, value in test_metrics_cnn.items():
+    print(f"{metric}: {value:.4f}")
 
 
-# Initialise Transformer
+# Save residue-level predictions
+df_predictions = save_transformer_predictions(
+    model=model_cnn,
+    loader=test_loader,
+    protein_ids=test_protein_ids,
+    output_path="transformer_struct_predictions.csv",
+    device=device
+)
 
-model = RMSFTransformer(
-    input_dim=X.shape[-1]
-).to(device)
-
-model.eval()
-
-with torch.no_grad():
-    pred_reg, pred_cls = model(
-        X.to(device),
-        mask.to(device)
-    )
-
-print("Regression predictions:", pred_reg.shape)
-print("Classification predictions:", pred_cls.shape)
+plot_history(
+    history=history_cnn,
+    model_name="Transformer Structure",
+    output_dir="results",
+    best_epoch=best_epoch_cnn,
+    cls_weight=1.0
+)
