@@ -952,3 +952,103 @@ def plot_history(
 
     plt.show()
     plt.close(fig)
+
+
+
+def plot_classification_results(y_true, y_pred, model_name):
+
+    # Convert to numpy arrays
+    y_true = np.asarray(y_true).ravel()
+    y_pred = np.asarray(y_pred).ravel()
+
+    # Class labels
+    labels = [0, 1, 2]
+    class_names = ["Low", "Medium", "High"]
+
+    # Compute confusion matrix
+    cm = confusion_matrix(
+        y_true,
+        y_pred,
+        labels=labels,
+        normalize="true"
+    )
+
+    # Compute recall for each class
+    recall = recall_score(
+        y_true,
+        y_pred,
+        labels=labels,
+        average=None,
+        zero_division=0
+    )
+
+    # Pastel colour palette
+    colours = ["#F4A7B9", "#C5B3E6", "#A8DADC"]
+
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4.5))
+
+    # Confusion matrix
+    sns.heatmap(
+        cm,
+        annot=True,
+        fmt=".2f",
+        cmap=sns.light_palette("#C5B3E6", as_cmap=True),
+        vmin=0,
+        vmax=1,
+        xticklabels=class_names,
+        yticklabels=class_names,
+        ax=axes[0]
+    )
+
+    axes[0].set_title(f"{model_name} - Confusion Matrix")
+    axes[0].set_xlabel("Predicted class")
+    axes[0].set_ylabel("True class")
+
+    # Recall plot
+    bars = axes[1].bar(
+        class_names,
+        recall,
+        color=colours,
+        edgecolor="white"
+    )
+
+    axes[1].set_title(f"{model_name} - Recall by Class")
+    axes[1].set_ylabel("Recall")
+    axes[1].set_ylim(0, 1)
+
+    for bar, value in zip(bars, recall):
+        axes[1].text(
+            bar.get_x() + bar.get_width() / 2,
+            value + 0.02,
+            f"{value:.3f}",
+            ha="center"
+        )
+
+
+        # Save figure
+
+    if output_dir is not None:
+
+        output_dir = Path(output_dir)
+        output_dir.mkdir(
+            parents=True,
+            exist_ok=True
+        )
+
+        filename = (
+            model_name.lower()
+            .replace(" ", "_")
+            .replace("+", "plus")
+        )
+
+        fig.savefig(
+            output_dir / f"{filename}_class.png",
+            dpi=300,
+            bbox_inches="tight",
+            transparent=True
+        )
+    
+    plt.tight_layout()
+    plt.show()
+
+    return cm, recall
